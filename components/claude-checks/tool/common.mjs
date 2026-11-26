@@ -52,13 +52,16 @@ export function tail(path, bytes = 8 << 20) {
 
 // A typed user prompt, images allowed (not a tool result, harness message or compaction summary). A message typed
 // while Claude was working is a queuedPrompt instead: it arrives inside the turn, so it does not start one.
+// Harness text stored as user entries: a compaction summary, a message from another Claude session (agent teams),
+// the interrupt marker.
+const INJECTED = ['This session is being continued from a previous conversation', 'Another Claude session sent a message', '[Request interrupted by user'];
 export function isTypedPrompt(e) {
   if (e?.type !== 'user' || e.isMeta) return false;
   const c = e.message?.content;
   const text = typeof c === 'string' ? c : Array.isArray(c) && !c.some(x => x?.type === 'tool_result') ? c.filter(x => x?.type === 'text').map(x => x.text).join('\n') : null;
   if (text == null) return false;
   const t = text.trim();
-  return !!t && !t.startsWith('<') && !t.startsWith('This session is being continued from a previous conversation');
+  return !!t && !t.startsWith('<') && !INJECTED.some(p => t.startsWith(p));
 }
 
 export const queuedPrompt = (e) => e?.type === 'attachment' && e.attachment?.type === 'queued_command' && e.attachment.origin?.kind === 'human';

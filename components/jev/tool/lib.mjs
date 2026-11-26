@@ -32,6 +32,8 @@ export function logHookError(hook, e) {
 // attachment of type queued_command with origin.kind "human" (20 of 51 user messages in one 17-hour session, 11-14).
 // Tool results, harness text ("<..."), compaction summaries and messages from agents or peers are not.
 const CONTINUED = 'This session is being continued from a previous conversation';
+// Harness text stored as user entries: a message from another Claude session (agent teams) and the interrupt marker.
+const INJECTED = ['Another Claude session sent a message', '[Request interrupted by user'];
 export function userWords(e) {
   let t = null;
   if (e?.type === 'attachment') {
@@ -43,7 +45,7 @@ export function userWords(e) {
     else if (Array.isArray(c) && !c.some(x => x?.type === 'tool_result')) t = c.filter(x => x?.type === 'text').map(x => x.text).join('\n');
   }
   t = (t || '').trim();
-  return t && !t.startsWith('<') && !t.startsWith(CONTINUED) ? t : null;
+  return t && !t.startsWith('<') && !t.startsWith(CONTINUED) && !INJECTED.some(p => t.startsWith(p)) ? t : null;
 }
 
 // Opt-out shared by every adapter: env JEV_HOOK=0, or a marker file .agents/jev-off or .claude/jev-off in the project.

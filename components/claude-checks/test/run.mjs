@@ -57,6 +57,15 @@ const file = (name, text) => { const p = join(TMP, 'src', name); mkdirSync(dirna
   eq(dc.unverifiedEdits([user('a'), tool('Edit', { file_path: code }), tool('PowerShell', { command: 'dotnet build' })]), [], 'done-check: PowerShell build counts');
   eq(dc.unverifiedEdits([user('a'), tool('Write', { file_path: code.replace('a.ts', 'agg.py') }), tool('Bash', { command: 'python src/agg.py --n 3' })]), [], 'done-check: running the edited script counts');
   ok(!dc.VERIFY.test('git checkout main') && dc.VERIFY.test('node components/jev/test/run.mjs'), 'done-check: verify pattern');
+  const say = (t) => ({ type: 'assistant', message: { content: [{ type: 'text', text: t }] } });
+  eq([dc.namedUnverified([user('a'), tool('Edit', { file_path: code }), say('Changed a.ts. Not checked: compile, in-game behaviour.')]),
+    dc.namedUnverified([user('a'), tool('Edit', { file_path: code }), say('Готово. Не проверено: компиляция.')]),
+    dc.namedUnverified([user('a'), tool('Edit', { file_path: code }), say('Done, the fix is in.')]),
+    dc.namedUnverified([user('a'), say('Not checked: x'), user('b'), tool('Edit', { file_path: code })])],
+  [true, true, false, false], 'done-check: a last reply that names what is unverified (English, Russian), only in this turn');
+  const trn = join(TMP, 'tn.jsonl');
+  writeFileSync(trn, [user('fix'), tool('Edit', { file_path: code }), say('Edited a.ts. Not checked: the build.')].map(x => JSON.stringify(x)).join('\n') + '\n');
+  eq(hook('done-check.mjs', { transcript_path: trn, cwd: TMP, stop_hook_active: false }).stdout, '', 'done-check hook: silent when the reply names what is unverified');
   const tr = join(TMP, 't.jsonl');
   writeFileSync(tr, [user('fix'), tool('Edit', { file_path: code })].map(x => JSON.stringify(x)).join('\n') + '\n');
   let r = hook('done-check.mjs', { transcript_path: tr, cwd: TMP, stop_hook_active: false });
@@ -211,6 +220,45 @@ const file = (name, text) => { const p = join(TMP, 'src', name); mkdirSync(dirna
   for (const k of Object.keys(env)) delete process.env[k];
 }
 
+// ---- agent-turns (note inside post-tool near a role agent's maxTurns)
+{
+  const at = await imp('agent-turns.mjs');
+  const home = join(TMP, 'claude-home-at');
+  mkdirSync(join(home, 'agents'), { recursive: true });
+  writeFileSync(join(home, 'agents', 'runner.md'), '---\nname: runner\nmodel: sonnet\nmaxTurns: 10\n---\nbody\n');
+  writeFileSync(join(home, 'agents', 'nocap.md'), '---\nname: nocap\nmodel: sonnet\n---\nbody\n');
+  const env = { CLAUDE_CHECKS_STATE: join(TMP, 'once-at'), CLAUDE_CONFIG_DIR: home, CLAUDE_CHECKS_AGENT_STATE: join(TMP, 'agent-size-at') };
+  Object.assign(process.env, env);
+  eq(at.maxTurns('runner', TMP), 10, 'agent-turns: maxTurns from the definition');
+  eq(at.maxTurns('nocap', TMP), null, 'agent-turns: definition without maxTurns');
+  eq(at.maxTurns('general-purpose', TMP), null, 'agent-turns: built-in type has no cap');
+  const sid = 'sessat' + Date.now(), id = 'a0123456789abcd01', main = join(TMP, 'proj', sid + '.jsonl');
+  const sub = join(TMP, 'proj', sid, 'subagents', `agent-${id}.jsonl`);
+  mkdirSync(dirname(sub), { recursive: true });
+  writeFileSync(main, '');
+  const prompt = (u, text) => JSON.stringify({ type: 'user', uuid: u, message: { role: 'user', content: text } });
+  const result = JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }] } });
+  // Two lines per turn (text block and tool_use block share one message id), as in real transcripts.
+  const turns = (n, p = 'm') => Array.from({ length: n }, (_, i) => [
+    JSON.stringify({ type: 'assistant', message: { id: `msg_${p}${i}`, content: [{ type: 'text', text: 't' }] } }),
+    JSON.stringify({ type: 'assistant', message: { id: `msg_${p}${i}`, content: [{ type: 'tool_use', name: 'Bash' }] } }), result]).flat();
+  writeFileSync(sub, [prompt('u1', 'brief'), ...turns(3)].join('\n') + '\n');
+  eq(at.turnsSincePrompt(sub), { turns: 3, prompt: 'u1' }, 'agent-turns: turns counted by message id since the brief');
+  const inp = { tool_name: 'Bash', session_id: sid, cwd: TMP, transcript_path: main, agent_id: id, agent_type: 'runner', tool_response: { stdout: 'ok' } };
+  eq(hook('post-tool.mjs', inp, env).stdout, '', 'agent-turns note: silent with turns to spare');
+  writeFileSync(sub, [prompt('u1', 'brief'), ...turns(4)].join('\n') + '\n');
+  const n1 = JSON.parse(hook('post-tool.mjs', inp, env).stdout || '{}').hookSpecificOutput?.additionalContext || '';
+  ok(n1.includes('used 4 of its 10 turns') && n1.includes('final report'), 'agent-turns note: told when 6 turns are left', n1);
+  writeFileSync(sub, [prompt('u1', 'brief'), ...turns(5)].join('\n') + '\n');
+  eq(hook('post-tool.mjs', inp, env).stdout, '', 'agent-turns note: once per prompt');
+  writeFileSync(sub, [prompt('u1', 'brief'), ...turns(10), prompt('u2', 'resume: write the report'), ...turns(2, 'r')].join('\n') + '\n');
+  eq(at.turnsSincePrompt(sub), { turns: 2, prompt: 'u2' }, 'agent-turns: a resume message starts a new count');
+  eq(hook('post-tool.mjs', inp, env).stdout, '', 'agent-turns note: silent early in a resumed run');
+  eq(hook('post-tool.mjs', { ...inp, agent_type: 'nocap' }, env).stdout, '', 'agent-turns note: no cap, no note');
+  eq(hook('post-tool.mjs', { ...inp, agent_id: undefined }, env).stdout, '', 'agent-turns note: main thread silent');
+  for (const k of Object.keys(env)) delete process.env[k];
+}
+
 // ---- context notes (inside post-tool)
 {
   const cn = await imp('context-note.mjs');
@@ -319,6 +367,8 @@ const file = (name, text) => { const p = join(TMP, 'src', name); mkdirSync(dirna
 // ---- hook-health
 {
   const hh = await imp('hook-health.mjs'), cm = await imp('common.mjs');
+  const u = (content) => ({ type: 'user', message: { content } });
+  eq([cm.isTypedPrompt(u('fix it')), cm.isTypedPrompt(u('Another Claude session sent a message:\n<teammate-message teammate_id="x">done</teammate-message>')), cm.isTypedPrompt(u([{ type: 'text', text: '[Request interrupted by user]' }]))], [true, false, false], 'isTypedPrompt: teammate messages and the interrupt marker do not start a turn');
   const cfg = join(TMP, 'cfg'), proj = join(TMP, 'hhproj');
   mkdirSync(cfg, { recursive: true }); mkdirSync(join(proj, '.claude'), { recursive: true });
   const real = join(TOOL, 'post-edit.mjs').replace(/\\/g, '/'), gone = join(TMP, 'gone', 'x.mjs').replace(/\\/g, '/');

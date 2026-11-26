@@ -37,13 +37,28 @@ export function unverifiedEdits(entries) {
   return [...edited.keys()];
 }
 
+// The turn's last reply already says what is not verified, which is what the block would ask for. In a replay of
+// 11-15..11-27 sessions, 49 of 137 blocks came after a reply like "Not checked: compile, in-game behaviour".
+export const NAMES_UNVERIFIED = /\b(not checked|not verified|unverified|untested|not tested|not run)\b|не провер|непровер|не запуска|не компилир|не тестир/i;
+export function namedUnverified(entries) {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i];
+    if (isTypedPrompt(e)) return false;
+    if (e.type !== 'assistant') continue;
+    const text = (e.message?.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
+    if (text.trim()) return NAMES_UNVERIFIED.test(text);
+  }
+  return false;
+}
+
 if (process.argv[1] && import.meta.url.endsWith(basename(process.argv[1]))) {
   try {
     const input = readStdinJson();
     // Reads Claude's transcript format only; Grok's transcript differs.
     if (input?.transcript_path && input.harness !== 'grok' && !input.stop_hook_active && !optedOut(input.cwd)) {
-      const files = unverifiedEdits(parseLines(tail(input.transcript_path)));
-      if (files.length) {
+      const entries = parseLines(tail(input.transcript_path));
+      const files = unverifiedEdits(entries);
+      if (files.length && !namedUnverified(entries)) {
         const list = files.slice(0, 8).join(', ') + (files.length > 8 ? ` and ${files.length - 8} more` : '');
         console.log(JSON.stringify({ decision: 'block', reason: `Done-check: in this turn you changed ${list} after the last test/build/check command (or ran none). Run the check that covers these changes now; if none applies or it cannot run here, say in your final message which changes are not verified and why. Do not repeat earlier work.` }));
       }
