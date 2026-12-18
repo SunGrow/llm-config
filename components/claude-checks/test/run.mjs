@@ -51,6 +51,7 @@ const file = (name, text) => { const p = join(TMP, 'src', name); mkdirSync(dirna
   eq(dc.unverifiedEdits([user('fix it'), tool('Edit', { file_path: code }), tool('Bash', { command: 'npm test' })]), [], 'done-check: edit then test');
   eq(dc.unverifiedEdits([user('fix it'), tool('Bash', { command: 'npm test' }), tool('Write', { file_path: code })]), [code], 'done-check: test then edit');
   eq(dc.unverifiedEdits([user('docs'), tool('Edit', { file_path: code.replace('a.ts', 'README.md') })]), [], 'done-check: prose edits ignored');
+  eq(dc.unverifiedEdits([user('x'), tool('Write', { file_path: code.replace('a.ts', '.claude/launch.json') })]), [], 'done-check: preview config ignored');
   eq(dc.unverifiedEdits([user('x'), tool('Write', { file_path: join(tmpdir(), 'scratch.mjs') })]), [], 'done-check: temp files ignored');
   eq(dc.unverifiedEdits([user('a'), tool('Edit', { file_path: code }), user('now explain'), tool('Read', { file_path: code })]), [], 'done-check: only the current turn counts');
   eq(dc.unverifiedEdits([user('a'), tool('Edit', { file_path: code }), user('<task-notification>x</task-notification>')]), [code], 'done-check: harness messages do not start a turn');
@@ -179,9 +180,9 @@ const file = (name, text) => { const p = join(TMP, 'src', name); mkdirSync(dirna
 
 // ---- agent-size (note inside post-tool, SendMessage check as its own hook)
 {
-  const as = await imp('agent-size.mjs');
   const env = { CLAUDE_CHECKS_STATE: join(TMP, 'once-as'), CLAUDE_CHECKS_AGENT_STATE: join(TMP, 'agent-size') };
-  Object.assign(process.env, env);
+  Object.assign(process.env, env); // before the import: the module reads its state folder once
+  const as = await imp('agent-size.mjs');
   const sid = 'sess' + Date.now(), id = 'a0123456789abcdef', main = join(TMP, 'proj', sid + '.jsonl');
   const sub = join(TMP, 'proj', sid, 'subagents', `agent-${id}.jsonl`);
   mkdirSync(dirname(sub), { recursive: true });
@@ -195,6 +196,24 @@ const file = (name, text) => { const p = join(TMP, 'src', name); mkdirSync(dirna
   eq(as.agentTranscript(main, sid, id), sub, 'agent-size: subagent transcript beside the session transcript');
   eq(as.agentTranscript(sub, sid, id), sub, 'agent-size: transcript_path that is already the subagent file');
   eq(as.agentTranscript(main, sid, 'a00000000000000ff'), null, 'agent-size: missing subagent transcript');
+  const wid = 'a0123456789abcdee', wsub = join(TMP, 'proj', sid, 'subagents', 'workflows', 'wf_1', `agent-${wid}.jsonl`);
+  mkdirSync(dirname(wsub), { recursive: true });
+  writeFileSync(wsub, asst(170000) + '\n');
+  eq(as.agentTranscript(main, sid, wid), wsub, 'agent-size: transcript of a Workflow agent');
+  const wn = as.agentSizeNote({ session_id: sid, transcript_path: main, agent_id: wid });
+  ok(wn?.includes('170k') && wn.includes('return your result') && !wn.includes('coordinator'), 'agent-size note: a Workflow agent returns its result', wn);
+  {
+    const fid = 'a0123456789abcdff', fsub = join(TMP, 'proj', sid, 'subagents', `agent-${fid}.jsonl`);
+    const fork = (ctx) => writeFileSync(fsub, [JSON.stringify({ type: 'fork-context-ref' }), asst(140000), asst(ctx)].join('\n') + '\n');
+    const ask = () => as.agentSizeNote({ session_id: sid, transcript_path: main, agent_id: fid });
+    const send = () => as.sendDecision({ tool_name: 'SendMessage', session_id: sid, transcript_path: main, cwd: TMP, tool_input: { to: fid } });
+    fork(220000);
+    eq(ask(), null, 'agent-size: a fork is not charged for the context it inherited');
+    eq(send(), {}, 'agent-size: message to a fork below its own limit goes through');
+    fork(265000);
+    ok(ask()?.includes('265k') && ask() === null, 'agent-size: a fork is told once it added a full budget');
+    ok(send().deny?.includes('260k'), 'agent-size: message to a fork past its limit is pushed back');
+  }
   eq(as.lastContext(sub), 120000, 'agent-size: context of the newest call');
   const inp = { tool_name: 'Bash', session_id: sid, cwd: TMP, transcript_path: main, agent_id: id, tool_response: { stdout: 'ok' } };
   eq(hook('post-tool.mjs', inp, env).stdout, '', 'agent-size note: silent below the limit');
@@ -369,6 +388,8 @@ const file = (name, text) => { const p = join(TMP, 'src', name); mkdirSync(dirna
   const hh = await imp('hook-health.mjs'), cm = await imp('common.mjs');
   const u = (content) => ({ type: 'user', message: { content } });
   eq([cm.isTypedPrompt(u('fix it')), cm.isTypedPrompt(u('Another Claude session sent a message:\n<teammate-message teammate_id="x">done</teammate-message>')), cm.isTypedPrompt(u([{ type: 'text', text: '[Request interrupted by user]' }]))], [true, false, false], 'isTypedPrompt: teammate messages and the interrupt marker do not start a turn');
+  const rem = '<system-reminder>\nLinked sessions now: a = b (idle)\n</system-reminder>\n', from = (kind, content) => ({ ...u(content), origin: { kind } });
+  eq([cm.isTypedPrompt(from('human', [{ type: 'text', text: rem }, { type: 'text', text: 'fix it' }])), cm.isTypedPrompt(u(rem + 'fix it')), cm.isTypedPrompt(from('human', [{ type: 'image', source: {} }])), cm.isTypedPrompt(u(rem)), cm.isTypedPrompt(from('task-notification', 'done')), cm.isTypedPrompt(from('peer', 'hi'))], [true, true, true, false, false, false], 'isTypedPrompt: prompts behind app reminders and image-only prompts count, notifications do not');
   const cfg = join(TMP, 'cfg'), proj = join(TMP, 'hhproj');
   mkdirSync(cfg, { recursive: true }); mkdirSync(join(proj, '.claude'), { recursive: true });
   const real = join(TOOL, 'post-edit.mjs').replace(/\\/g, '/'), gone = join(TMP, 'gone', 'x.mjs').replace(/\\/g, '/');

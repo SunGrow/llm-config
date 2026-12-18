@@ -35,7 +35,7 @@ export const FLAGS = {
 
 // Prompts that are not typed by the user: slash commands, harness messages such as <task-notification>,
 // and the summary that opens a compacted session (on 16-18.10 ~75% of route calls, all "continue").
-export const stripPasted = (text) => String(text).replace(/<pasted_content[^>]*>[\s\S]*?<\/pasted_content[^>]*>/g, ' [pasted text] ').trim();
+export const stripPasted = (text) => String(text).replace(/^(?:\s*<system-reminder>[\s\S]*?<\/system-reminder>)+/, '').replace(/<pasted_content[^>]*>[\s\S]*?<\/pasted_content[^>]*>/g, ' [pasted text] ').trim();
 
 export function skipPrompt(prompt) {
   if (prompt.length < MIN_PROMPT_CHARS) return 'short';

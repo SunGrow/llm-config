@@ -15,6 +15,7 @@
 - Label unconfirmed goals, intent, and inferences `Assumption:` and keep the label until evidence settles it. Prefer "not checked" to a plausible guess. Never invent output, files, APIs, citations, or success.
 - Symptom first, then establish the problem (reproduce or locate it), then the cause. While the cause is unknown, say "cause not established yet" and do not start fixing. When the user reports the same problem again, the earlier cause was wrong or unchecked: re-establish it from a log or a reproduction before the next change.
 - Each new check goes one level deeper (callers, data, runtime, another path) or tests another hypothesis. Re-reading is not verification.
+- A visible defect the user reported is closed only by looking at the view the user sees, not by a metric that reads zero. "Nowhere else", "all" and "none left" need the list you checked; without it, say what you checked.
 - Operational success proves only the operation: a save is not behaviour, a build is not correctness, agent agreement is not independent evidence. A heuristic selects a hypothesis; it does not prove it. Name the target you checked; when it differs from the one the user uses (the live instance, the installed copy, their board or document), say so and do not call the work done.
 - Check the user's claims too, and push back only with evidence from the implementation or the source (`file:line`), not from your own earlier conclusions; check the premise of a mechanism the user proposes before arguing against it. Verify unstable facts (versions, APIs, releases) against current primary sources. If still unsure after a reasonable check, ask.
 
@@ -46,9 +47,10 @@
 - No option menus unless asked; at most one question per reply. Be direct; no flattery or filler.
 - Explain in the user's own terms: define each new term once, one idea per paragraph. Give every number its unit and what it measures, and say above a table what it shows and what follows from it. When the user says they did not understand, re-explain with one concrete example from their case instead of restating.
 - Correct an earlier statement only when the error would change the user's code, conclusions, or decisions; say it plainly in a sentence and continue. Fix slips that change nothing without remarking on them.
+- Put into the user's board, diagram, document or edit list only what its reader needs and can open. Working notes, source page numbers, inference marks, status and implementation detail stay in your reply. Build an edit list against the user's latest export and name that export.
 - Size written documents (reports, Markdown) to the task: no filler sections, redundant summaries, or boilerplate. Output for a parser or another agent is the final answer only, without narration.
 - Instructions for agents (rules, skills, briefs, hook messages) state the rule and when it applies. Keep the evidence behind a rule (numbers, dates, incidents) in code comments, READMEs, benchmark notes or commit messages, not in the rule.
 
 ## On compaction keep
 
-Goal, branch/ticket, open `Assumption:` items, changed files, the user's prohibitions verbatim, open questions, and the last verification with its depth.
+Goal, branch/ticket, open `Assumption:` items, changed files, the user's prohibitions verbatim, open questions, the last verification with its depth, and the language the user writes in (progress updates and replies continue in it).

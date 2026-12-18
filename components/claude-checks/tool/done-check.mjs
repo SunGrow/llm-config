@@ -12,6 +12,8 @@ const NON_CODE = new Set(['.md', '.mdx', '.txt', '.rst', '.adoc', '.csv', '.log'
 export const VERIFY = /\b(test|tests|spec|pytest|jest|vitest|mocha|ctest|tsc|eslint|ruff|mypy|flake8|clippy|lint|typecheck|build|check|compile|msbuild|dotnet|cargo|gradle|gradlew|mvn|make|cmake|ninja|UnrealBuildTool|Build\.bat|RunUAT|py_compile|selftest)\b|node --check|bash -n|go (test|vet|build)/i;
 
 const lower = (p) => process.platform === 'win32' ? p.toLowerCase() : p;
+// The desktop app's preview-server list: starting the preview is its check (3 of 56 blocks in 11-27..12-18).
+const isPreviewConfig = (p) => /[\\/]\.claude[\\/]launch\.json$/i.test(p);
 const inTemp = (p) => lower(resolve(p)).startsWith(lower(resolve(tmpdir())));
 
 // Returns the code files edited after the last verifying command in the current turn ([] = nothing to say).
@@ -25,7 +27,7 @@ export function unverifiedEdits(entries) {
       if (c.type !== 'tool_use') continue;
       if (EDIT_TOOLS.has(c.name)) {
         const p = c.input?.file_path || c.input?.notebook_path;
-        if (p && !NON_CODE.has(extname(p).toLowerCase()) && !inTemp(p)) edited.set(p, true);
+        if (p && !NON_CODE.has(extname(p).toLowerCase()) && !inTemp(p) && !isPreviewConfig(p)) edited.set(p, true);
       } else if (SHELL_TOOLS.has(c.name)) {
         const cmd = String(c.input?.command || '');
         if (VERIFY.test(cmd)) edited = new Map();

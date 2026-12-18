@@ -7,7 +7,7 @@
 // - sendDecision (PreToolUse SendMessage on the main thread, this file's CLI): when the target subagent's context is
 //   past LIMIT, deny once per STEP band and point to a fresh agent; re-issuing the same call goes through.
 // The state file per agent (ctx, last band told) also shows that the hook found the agent's transcript.
-import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, statSync, unlinkSync, openSync, readSync, closeSync } from 'node:fs';
 import { join, dirname, basename } from 'node:path';
 import { homedir } from 'node:os';
 import { tail, optedOut, readStdinJson, logHookError } from './common.mjs';
@@ -18,7 +18,9 @@ export const STEP = 50000;
 const STATE = process.env.CLAUDE_CHECKS_AGENT_STATE || join(homedir(), '.agents', 'cache', 'claude-checks-agent-size');
 const ID = /^a[0-9a-f]{12,}$/;
 
-// The subagent's own transcript: the hook's transcript_path itself, or <session>/subagents/agent-<id>.jsonl beside it.
+// The subagent's own transcript: the hook's transcript_path itself, or <session>/subagents/agent-<id>.jsonl beside it,
+// or <session>/subagents/workflows/<run>/agent-<id>.jsonl for an agent started by a Workflow script. Without the last
+// place, 343 workflow agents passed 150k tokens unwarned (11-27..12-18), up to 368 turns and 367k tokens each.
 export function agentTranscript(transcriptPath, sessionId, agentId) {
   if (!transcriptPath || !agentId) return null;
   if (basename(transcriptPath) === `agent-${agentId}.jsonl`) return transcriptPath;
@@ -26,6 +28,9 @@ export function agentTranscript(transcriptPath, sessionId, agentId) {
   for (const base of [basename(transcriptPath, '.jsonl'), sessionId].filter(Boolean)) {
     const p = join(dir, base, 'subagents', name);
     if (existsSync(p)) return p;
+    const runs = join(dir, base, 'subagents', 'workflows');
+    let ids = []; try { ids = readdirSync(runs); } catch { /* no workflow in this session */ }
+    for (const r of ids) { const w = join(runs, r, name); if (existsSync(w)) return w; }
   }
   const up = join(dirname(dir), name); // transcript_path already inside subagents/
   return existsSync(up) ? up : null;
@@ -48,7 +53,26 @@ export function lastContext(path) {
   return null;
 }
 
-const band = (ctx) => Math.floor((ctx - LIMIT) / STEP);
+// The limit for one agent. A fork starts with its parent's whole context, so only what it adds counts: it gets the room
+// a fresh agent has (one starts at about 30k). Against the plain limit, forks that started at 136k to 278k were told
+// to finish after a few calls, and two of three stopped with their task not done.
+const FRESH_START = 30000;
+export function limitFor(path) {
+  try {
+    const b = Buffer.alloc(256 << 10), fd = openSync(path, 'r');
+    let n; try { n = readSync(fd, b, 0, b.length, 0); } finally { closeSync(fd); }
+    const lines = b.toString('utf8', 0, n).split('\n');
+    if (!lines[0].includes('"type":"fork-context-ref"')) return LIMIT;
+    for (const l of lines) {
+      if (!l.includes('"type":"assistant"') || !l.includes('"usage"')) continue;
+      const u = JSON.parse(l).message?.usage;
+      if (u) return Math.max(LIMIT, (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0) + LIMIT - FRESH_START);
+    }
+  } catch { /* unreadable head: the plain limit */ }
+  return LIMIT;
+}
+
+const band = (ctx, limit) => Math.floor((ctx - limit) / STEP);
 const k = (n) => Math.round(n / 1000) + 'k';
 
 function record(agentId, data) {
@@ -62,7 +86,11 @@ function record(agentId, data) {
   } catch { return {}; }
 }
 
-export const NOTE = (ctx) => `Context note: this subagent's context is ${k(ctx)} tokens, past the ${k(LIMIT)} working limit, and each further call re-reads all of it. Finish the step you are on, then end with a handoff in your final report: what is done (with evidence), what is left, the files involved and open questions. The coordinator starts a fresh agent for the rest.`;
+export const NOTE = (ctx, limit = LIMIT) => `Context note: this subagent's context is ${k(ctx)} tokens, past the ${k(limit)} working limit, and each further call re-reads all of it. Finish the step you are on, then end with a handoff in your final report: what is done (with evidence), what is left, the files involved and open questions. The coordinator starts a fresh agent for the rest.`;
+
+// A workflow agent has no coordinator to hand off to: its return value goes to the script.
+export const WORKFLOW_NOTE = (ctx, limit = LIMIT) => `Context note: this subagent's context is ${k(ctx)} tokens, past the ${k(limit)} working limit, and each further call re-reads all of it. Finish the step you are on, then return your result in the format you were given: what is done (with evidence) and, in the same result, what is left or not checked.`;
+const inWorkflow = (p) => /[\\/]subagents[\\/]workflows[\\/]/.test(p);
 
 // PostToolUse inside a subagent: the note, or null.
 export function agentSizeNote(input) {
@@ -72,9 +100,10 @@ export function agentSizeNote(input) {
   if (!p) { if (firstTime('agent-size-missing\n' + id, 86400e3)) logHookError('agent-size', `no transcript for agent ${id} near ${input.transcript_path}`); return null; }
   const ctx = lastContext(p);
   if (ctx == null) return null;
-  const b = ctx >= LIMIT ? band(ctx) : -1;
+  const limit = ctx >= LIMIT ? limitFor(p) : LIMIT;
+  const b = ctx >= limit ? band(ctx, limit) : -1;
   const old = record(id, { ctx, told: b });
-  return b >= 0 && (old.told ?? -1) < b ? NOTE(ctx) : null;
+  return b >= 0 && (old.told ?? -1) < b ? (inWorkflow(p) ? WORKFLOW_NOTE : NOTE)(ctx, limit) : null;
 }
 
 // Agent id for a SendMessage target: an agentId as given, or the id returned by the latest Agent call with that
@@ -96,7 +125,7 @@ export function resolveAgent(to, mainTranscript) {
   return found;
 }
 
-export const DENY = (ctx) => `This subagent's context is ${k(ctx)} tokens, past the ${k(LIMIT)} working limit, so each call it makes re-reads all of that. For new work, start a fresh agent with a brief built from this one's last report. To answer a question it is waiting on, or to let it finish its current step, re-issue the same message.`;
+export const DENY = (ctx, limit = LIMIT) => `This subagent's context is ${k(ctx)} tokens, past the ${k(limit)} working limit, so each call it makes re-reads all of that. For new work, start a fresh agent with a brief built from this one's last report. To answer a question it is waiting on, or to let it finish its current step, re-issue the same message.`;
 
 // PreToolUse SendMessage on the main thread: { deny } or {}.
 export function sendDecision(input) {
@@ -106,7 +135,9 @@ export function sendDecision(input) {
   const p = agentTranscript(input.transcript_path, input.session_id, id);
   const ctx = p && lastContext(p);
   if (!ctx || ctx < LIMIT) return {};
-  return firstTime(`send-size\n${input.session_id}\n${id}\n${band(ctx)}`, 7 * 86400e3) ? { deny: DENY(ctx) } : {};
+  const limit = limitFor(p);
+  if (ctx < limit) return {};
+  return firstTime(`send-size\n${input.session_id}\n${id}\n${band(ctx, limit)}`, 7 * 86400e3) ? { deny: DENY(ctx, limit) } : {};
 }
 
 if (process.argv[1]?.endsWith('agent-size.mjs')) {

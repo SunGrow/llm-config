@@ -54,13 +54,18 @@ export function tail(path, bytes = 8 << 20) {
 // while Claude was working is a queuedPrompt instead: it arrives inside the turn, so it does not start one.
 // Harness text stored as user entries: a compaction summary, a message from another Claude session (agent teams),
 // the interrupt marker.
+// The desktop app puts <system-reminder> blocks in front of a typed prompt, so those are cut off first. Newer entries
+// carry origin.kind; "human" then settles it, also for a prompt that is only an image or only pasted text.
+const REMINDERS = /^(?:\s*<system-reminder>[\s\S]*?<\/system-reminder>)+/;
 const INJECTED = ['This session is being continued from a previous conversation', 'Another Claude session sent a message', '[Request interrupted by user'];
 export function isTypedPrompt(e) {
   if (e?.type !== 'user' || e.isMeta) return false;
   const c = e.message?.content;
   const text = typeof c === 'string' ? c : Array.isArray(c) && !c.some(x => x?.type === 'tool_result') ? c.filter(x => x?.type === 'text').map(x => x.text).join('\n') : null;
   if (text == null) return false;
-  const t = text.trim();
+  const origin = e.origin?.kind;
+  if (origin) return origin === 'human' && !INJECTED.some(p => text.trim().startsWith(p));
+  const t = text.replace(REMINDERS, '').trim();
   return !!t && !t.startsWith('<') && !INJECTED.some(p => t.startsWith(p));
 }
 

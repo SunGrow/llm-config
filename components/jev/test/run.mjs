@@ -426,6 +426,9 @@ group('recall');
     eq(lib.userWords(q('typed while busy')), 'typed while busy', 'userWords: message typed while Claude worked');
     eq([lib.userWords(q('x', 'peer')), lib.userWords(q('x', 'task-notification')), lib.userWords({ type: 'user', message: { content: [{ type: 'tool_result', content: 'x' }] } }), lib.userWords({ type: 'user', isMeta: true, message: { content: 'meta' } })], [null, null, null, null], 'userWords: agent messages, notifications, tool results and meta are not the user');
     eq([lib.userWords({ type: 'user', message: { content: 'Another Claude session sent a message:\n<teammate-message teammate_id="codecs">use opus</teammate-message>' } }), lib.userWords({ type: 'user', message: { content: [{ type: 'text', text: '[Request interrupted by user for tool use]' }] } })], [null, null], 'userWords: teammate messages and the interrupt marker are not the user');
+    const rem = '<system-reminder>\nLinked sessions now: a = b (idle)\n</system-reminder>\n', human = { kind: 'human' };
+    eq([lib.userWords({ type: 'user', origin: human, message: { content: [{ type: 'text', text: rem }, { type: 'text', text: 'use opus here' }] } }), lib.userWords({ type: 'user', message: { content: rem + rem + 'old entry' } }), lib.userWords({ type: 'user', origin: human, message: { content: '<pasted_content id="1">log</pasted_content>' } })], ['use opus here', 'old entry', '<pasted_content id="1">log</pasted_content>'], 'userWords: a typed prompt behind app reminders, and one that starts with pasted text');
+    eq([lib.userWords({ type: 'user', origin: human, message: { content: [{ type: 'text', text: rem }] } }), lib.userWords({ type: 'user', origin: { kind: 'task-notification' }, message: { content: 'done' } }), lib.userWords({ type: 'user', message: { content: '<task-notification>x</task-notification>' } })], [null, null, null], 'userWords: a reminder alone and notifications are not the user');
     const f2 = join(TMP, 'session2.jsonl');
     writeFileSync(f2, [u('Build the hut.'), a({ type: 'text', text: 'Building the hut from the stone kit now.' }), JSON.stringify(q('Use wooden planks like the reference hut, not stone.')), a({ type: 'text', text: 'Switching the hut walls to wooden planks.' }), JSON.stringify({ type: 'user', message: { content: [{ type: 'text', text: 'Here is the reference screenshot of the hut.' }, { type: 'image', source: {} }] } })].join('\n'));
     const c2 = rc.chunkTranscript(f2).chunks;
@@ -469,6 +472,17 @@ group('recall');
   const hook = (input, extra = {}) => spawnSync(process.execPath, [join(TOOL, 'recall-hook.mjs')], { input: typeof input === 'string' ? input : JSON.stringify(input), env: { ...process.env, ...extra }, encoding: 'utf8', timeout: 20000 });
   let h = hook({ hook_event_name: 'SessionStart', source: 'compact', transcript_path: file, cwd: TMP });
   ok(h.status === 0 && h.stdout.includes('recall.mjs') && h.stdout.includes(file.replace(/\\/g, '/')), 'recall hook: names CLI and transcript', h.stdout + h.stderr);
+  {
+    const lf = join(TMP, 'lang.jsonl');
+    const u = (content, o = {}) => JSON.stringify({ type: 'user', origin: { kind: 'human' }, message: { content }, ...o });
+    const pad = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'я'.repeat(3000) }] } });
+    writeFileSync(lf, [u('First message in English'), u('<system-reminder>x</system-reminder>\nПроверь схему целиком'), u('pause'), ...Array(40).fill(pad), u('This session is being continued from a previous conversation', { origin: undefined })].join('\n') + '\n');
+    eq(lib.lastUserWords(lf, { chunk: 1001 }), 'pause', 'last user words: found across small chunks');
+    eq(lib.lastUserWords(lf, { chunk: 1001, minLetters: 12 }), 'Проверь схему целиком', 'last user words: short reply skipped');
+    eq(lib.lastUserWords(lf, { maxBytes: 5000, chunk: 1001 }), null, 'last user words: gives up at the byte limit');
+    h = hook({ transcript_path: lf, cwd: TMP });
+    ok(h.stdout.includes('"Проверь схему целиком"') && h.stdout.includes('language'), 'recall hook: names the language of the last message', h.stdout + h.stderr);
+  }
   eq(hook({ transcript_path: file, cwd: TMP }, { JEV_HOOK: '0' }).stdout, '', 'recall hook: JEV_HOOK=0 silent');
   mkdirSync(join(TMP, 'off', '.claude'), { recursive: true }); writeFileSync(join(TMP, 'off', '.claude', 'jev-off'), '');
   eq(hook({ transcript_path: file, cwd: join(TMP, 'off') }).stdout, '', 'recall hook: project opt-out silent');
@@ -507,6 +521,16 @@ group('agent-model');
   const d = await call({ subagent_type: 'general-purpose', model: 'opus', prompt: brief + 'y' });
   ok(/as code work.*sonnet at high effort/.test(d.deny || ''), 'agent-model: opus on sonnet work denied once', JSON.stringify(d));
   eq(await call({ subagent_type: 'general-purpose', model: 'opus', prompt: brief + 'y' }), {}, 'agent-model: same call again keeps opus');
+  {
+    const op = (t, session_id) => call({ subagent_type: 'general-purpose', model: 'opus', prompt: brief + t }, { session_id });
+    ok((await op('s1', 'A')).deny && (await op('s2', 'A')).deny, 'agent-model: pushes go on until a choice is kept');
+    eq(await op('s1', 'A'), {}, 'agent-model: re-issue keeps the model');
+    eq(await op('s3', 'A'), {}, 'agent-model: same kind and model not pushed again in the session');
+    ok((await op('s4', 'B')).deny, 'agent-model: another session is pushed');
+    kind('research');
+    ok((await op('s5', 'A')).deny, 'agent-model: another kind of work is pushed');
+    kind('code');
+  }
   kind('verify');
   ok(/as verify work.*opus at high effort/.test((await call({ subagent_type: 'step-runner', prompt: brief + 'up' })).deny || ''), 'agent-model: sonnet on opus work denied once');
   kind('visual');

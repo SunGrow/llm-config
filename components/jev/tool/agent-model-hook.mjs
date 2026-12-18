@@ -8,6 +8,9 @@
 //    chosen model, the model_request preset asks whether they asked for it for this kind of work; if so (or if Jev
 //    cannot tell) the call goes through untouched. In one jam session the user asked for "modeling work with fable
 //    max and the level design with fable extra", and the hook pushed 15 such briefs toward sonnet.
+//    Once a call is re-issued unchanged, the hook stops pushing that kind of work on that model for the rest of the
+//    session: in 11-27..12-18, 101 of 115 pushes were re-issued unchanged, 82 of them repeats of a choice already
+//    kept in the session (at most 5 of the 14 useful pushes were such repeats).
 // 3. The model fits and neither the call nor the agent definition sets effort: set the route's effort on the call.
 // Fails open on any error. ROUTE_MIN 0.8: on 81 hand-labeled briefs (01.11, 73 real, 8 written for image reading,
 // hard code and 3D) the route agreed with the label on 74 overall and 48 of 54 at >= 0.8; of 40 real calls with a
@@ -35,6 +38,7 @@ export const ROUTES = {
   verify: { model: 'opus', effort: 'high' },
 };
 const ONCE_MS = 60 * 60e3;
+const KEPT_MS = 7 * 86400e3; // a session can run for days
 // Built-in types without a model of their own: they run on the session's model.
 const INHERITS = new Set(['general-purpose', 'Plan', 'claude']);
 const SKIP = new Set(['fork']); // a fork always runs on the parent's model
@@ -96,13 +100,15 @@ export function userMentions(path, tierName) {
   return out.slice(-8);
 }
 
+const mark = (dir, key) => join(dir, createHash('sha256').update(key).digest('hex').slice(0, 24));
+const KEPT = join(LOG_DIR, 'agent-model-kept');
+
 // True the first time this exact call is seen within the window.
-export function firstTime(key) {
+export function firstTime(key, dir = join(LOG_DIR, 'agent-model-once'), windowMs = ONCE_MS) {
   try {
-    const dir = join(LOG_DIR, 'agent-model-once');
     mkdirSync(dir, { recursive: true });
-    for (const f of readdirSync(dir)) { const p = join(dir, f); try { if (Date.now() - statSync(p).mtimeMs > ONCE_MS) unlinkSync(p); } catch { /* raced */ } }
-    writeFileSync(join(dir, createHash('sha256').update(key).digest('hex').slice(0, 24)), '', { flag: 'wx' });
+    for (const f of readdirSync(dir)) { const p = join(dir, f); try { if (Date.now() - statSync(p).mtimeMs > windowMs) unlinkSync(p); } catch { /* raced */ } }
+    writeFileSync(mark(dir, key), '', { flag: 'wx' });
     return true;
   } catch (e) { return e?.code !== 'EEXIST'; }
 }
@@ -124,7 +130,9 @@ export async function agentModelDecision(input, { deadline = Date.now() + 9000 }
   const k = r.ok && r.answers?.kind, route = k && ROUTES[k.choice];
   if (!route || !(k.confidence >= ROUTE_MIN)) return {};
   if (tier(model) === route.model) return ti.effort || definedEffort(type, input.cwd) ? {} : { effort: route.effort };
-  if (!firstTime('tier\n' + key)) return {};
+  const kept = input.session_id && `${input.session_id}\n${k.choice}\n${tier(model)}`;
+  if (kept && existsSync(mark(KEPT, kept))) return {};
+  if (!firstTime('tier\n' + key)) { if (kept) firstTime(kept, KEPT, KEPT_MS); return {}; } // re-issued: the choice is made
   const suggest = `Jev rates this brief as ${k.choice} work (p=${k.confidence}), which runs best on ${route.model} at ${route.effort} effort, but the agent would run on ${model}.`;
   const asked = userMentions(input.transcript_path, tier(model));
   if (asked.length) {

@@ -1,5 +1,5 @@
 // Shared Jev (TypeSafe) client for the CLI and the tool adapters (Claude Code, Codex, opencode), routed through OpenRouter.
-import { readFileSync, appendFileSync, mkdirSync, statSync, renameSync, existsSync, writeFileSync } from 'node:fs';
+import { readFileSync, appendFileSync, mkdirSync, statSync, renameSync, existsSync, writeFileSync, openSync, readSync, fstatSync, closeSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFile, execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
@@ -31,11 +31,17 @@ export function logHookError(hook, e) {
 // or text blocks with images beside them) and a message typed while Claude was working, which arrives as an
 // attachment of type queued_command with origin.kind "human" (20 of 51 user messages in one 17-hour session, 11-14).
 // Tool results, harness text ("<..."), compaction summaries and messages from agents or peers are not.
+// The desktop app puts <system-reminder> blocks in front of a typed prompt (922 of about 1,360 typed prompts,
+// 11-27..12-18), so those are cut off first. Newer entries carry origin.kind; "human" then settles it.
+const REMINDERS = /^(?:\s*<system-reminder>[\s\S]*?<\/system-reminder>)+/;
+export const stripReminders = (t) => String(t || '').replace(REMINDERS, '').trim();
 const CONTINUED = 'This session is being continued from a previous conversation';
 // Harness text stored as user entries: a message from another Claude session (agent teams) and the interrupt marker.
 const INJECTED = ['Another Claude session sent a message', '[Request interrupted by user'];
 export function userWords(e) {
   let t = null;
+  const origin = e?.type === 'user' ? e.origin?.kind : null;
+  if (origin && origin !== 'human') return null;
   if (e?.type === 'attachment') {
     const a = e.attachment;
     if (a?.type === 'queued_command' && a.origin?.kind === 'human' && typeof a.prompt === 'string') t = a.prompt;
@@ -44,8 +50,33 @@ export function userWords(e) {
     if (typeof c === 'string') t = c;
     else if (Array.isArray(c) && !c.some(x => x?.type === 'tool_result')) t = c.filter(x => x?.type === 'text').map(x => x.text).join('\n');
   }
-  t = (t || '').trim();
-  return t && !t.startsWith('<') && !t.startsWith(CONTINUED) && !INJECTED.some(p => t.startsWith(p)) ? t : null;
+  t = stripReminders(t);
+  return t && (origin === 'human' || !t.startsWith('<')) && !t.startsWith(CONTINUED) && !INJECTED.some(p => t.startsWith(p)) ? t : null;
+}
+
+// The user's last message, searched backwards in chunks: a long autonomous run can put hundreds of MB after it.
+// minLetters skips replies too short to show a language ("pause" in a Russian session).
+export function lastUserWords(path, { minLetters = 0, maxBytes = 256 << 20, chunk = 4 << 20 } = {}) {
+  const fd = openSync(path, 'r');
+  try {
+    const size = fstatSync(fd).size;
+    let end = size, rest = Buffer.alloc(0); // rest: start of a line whose beginning lies in an earlier chunk
+    while (end > 0 && size - end < maxBytes) {
+      const start = Math.max(0, end - chunk);
+      const b = Buffer.alloc(end - start); readSync(fd, b, 0, b.length, start);
+      const buf = Buffer.concat([b, rest]);
+      const cut = start ? buf.indexOf(10) : -1;
+      if (start && cut < 0) { rest = buf; end = start; continue; }
+      const lines = buf.subarray(cut + 1).toString('utf8').split('\n');
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i].includes('"type":"user"') && !lines[i].includes('"queued_command"')) continue;
+        let w = null; try { w = userWords(JSON.parse(lines[i])); } catch { /* cut or odd line */ }
+        if (w && (w.match(/\p{L}/gu) || []).length >= minLetters) return w;
+      }
+      rest = buf.subarray(0, cut + 1); end = start;
+    }
+  } finally { closeSync(fd); }
+  return null;
 }
 
 // Opt-out shared by every adapter: env JEV_HOOK=0, or a marker file .agents/jev-off or .claude/jev-off in the project.
