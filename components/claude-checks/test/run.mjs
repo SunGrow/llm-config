@@ -11,6 +11,7 @@ const TMP = mkdtempSync(join(tmpdir(), 'checks-test-'));
 process.env.PROJECT_MAP_DIR = join(TMP, 'maps');
 process.env.AGENTS_HOOK_ERRORS = join(TMP, 'hook-errors.log');
 process.env.AGENTS_HOOK_HEALTH_SEEN = join(TMP, 'hook-health.seen');
+process.env.CLAUDE_CHECKS_STATE = join(TMP, 'once'); // before any import: once.mjs fixes its folder on load
 delete process.env.CLAUDE_CHECKS;
 const imp = (f) => import(pathToFileURL(join(TOOL, f)).href);
 const pe = await imp('post-edit.mjs'), dc = await imp('done-check.mjs'), ss = await imp('session-stats.mjs');
@@ -227,6 +228,32 @@ const file = (name, text) => { const p = join(TMP, 'src', name); mkdirSync(dirna
       JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_9', content: [{ type: 'text', text: `Spawned successfully.\nagent_id: ${tid}\nname: q-build` }] }] } }),
     ].join('\n') + '\n');
     eq(as.resolveAgent('q-build', tmain), tid, 'agent-size: teammate name resolves to its id');
+  }
+  {
+    const ai = await imp('agent-idle.mjs');
+    const iid = 'a0123456789abcd01', isub = join(TMP, 'proj', sid, 'subagents', `agent-${iid}.jsonl`);
+    const at = (ms) => writeFileSync(isub, JSON.stringify({ type: 'assistant', timestamp: new Date(ms).toISOString(), message: { id: 'm1', content: [] } }) + '\n');
+    const now = Date.now(), call = (extra = {}) => ai.agentIdleNote({ session_id: sid, transcript_path: main, agent_id: iid, tool_name: 'Bash', tool_input: { command: 'x' }, ...extra }, now);
+    at(now - 60e3);
+    eq(call(), null, 'agent-idle: a short call draws no note');
+    at(now - 9 * 60e3);
+    ok(call()?.includes('ran 9 minutes'), 'agent-idle: a call past 5 minutes is noted');
+    {
+      const big = (ms, ctx) => writeFileSync(isub, JSON.stringify({ type: 'assistant', timestamp: new Date(ms).toISOString(), message: { id: 'm2', usage: { input_tokens: 2, cache_creation_input_tokens: 1000, cache_read_input_tokens: ctx - 1002 }, content: [] } }) + '\n');
+      const send = () => as.sendDecision({ tool_name: 'SendMessage', session_id: sid, transcript_path: main, cwd: TMP, tool_input: { to: iid } }, now);
+      big(now - 9 * 60e3, 120000);
+      ok(send().deny?.includes('idle 9 minutes'), 'agent-size: message to an idle large agent is pushed back');
+      eq(send(), {}, 'agent-size: re-issued message to the idle agent goes through');
+      big(now - 2 * 60e3, 120000);
+      eq(send(), {}, 'agent-size: message to a recently active agent goes through');
+      big(now - 30 * 60e3, 60000);
+      eq(send(), {}, 'agent-size: message to an idle small agent goes through');
+      at(now - 9 * 60e3);
+    }
+    eq(call(), null, 'agent-idle: the long-call note comes once per agent');
+    ok(call({ tool_input: { command: 'x', run_in_background: true } })?.includes('do not wait for it'), 'agent-idle: a background job is noted');
+    eq(call({ tool_input: { command: 'x', run_in_background: true } }), null, 'agent-idle: the background note comes once per agent');
+    eq(ai.agentIdleNote({ session_id: sid, transcript_path: main, tool_name: 'Bash', tool_input: { run_in_background: true } }, now), null, 'agent-idle: the lead is not noted');
   }
   eq(as.lastContext(sub), 120000, 'agent-size: context of the newest call');
   const inp = { tool_name: 'Bash', session_id: sid, cwd: TMP, transcript_path: main, agent_id: id, tool_response: { stdout: 'ok' } };

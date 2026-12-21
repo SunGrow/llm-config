@@ -75,6 +75,19 @@ export function limitFor(path) {
   return LIMIT;
 }
 
+// Time of the newest assistant entry in an agent transcript (ms), or null.
+export function lastCallTime(path) {
+  let text; try { text = tail(path, 1 << 20); } catch { return null; }
+  const lines = text.split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes('"type":"assistant"')) continue;
+    const m = lines[i].match(/"timestamp":"([^"]+)"/);
+    const t = m && Date.parse(m[1]);
+    if (t) return t;
+  }
+  return null;
+}
+
 const band = (ctx, limit) => Math.floor((ctx - limit) / STEP);
 const k = (n) => Math.round(n / 1000) + 'k';
 
@@ -135,17 +148,26 @@ export function resolveAgent(to, mainTranscript) {
 
 export const DENY = (ctx, limit = LIMIT) => `This subagent's context is ${k(ctx)} tokens, past the ${k(limit)} working limit, so each call it makes re-reads all of that. For new work, start a fresh agent with a brief built from this one's last report. To answer a question it is waiting on, or to let it finish its current step, re-issue the same message.`;
 
+// A message to an agent idle past its 5-minute cache re-sends its whole context at the cache-write price: resuming an
+// idle Opus teammate at 200k costs about $1.25, a fresh agent with a 30k brief about $0.19. In one game-mod session,
+// 107 such resumes cost $108 (12-18..12-21). Below IDLE_CTX a resume is about as cheap as a fresh start.
+export const IDLE_MS = 5 * 60e3;
+export const IDLE_CTX = 100000;
+export const IDLE_DENY = (ctx, min) => `This agent has been idle ${min} minutes, past the 5 minutes its prompt cache lasts, so this message would re-send its ${k(ctx)} tokens of context at full price. For new work, start a fresh agent with a short brief built from its last report. To answer a question it asked, or if it must keep its context, re-issue this call unchanged.`;
+
 // PreToolUse SendMessage on the main thread: { deny } or {}.
-export function sendDecision(input) {
+export function sendDecision(input, now = Date.now()) {
   if (input?.agent_id || input?.tool_name !== 'SendMessage' || optedOut(input.cwd)) return {};
   const id = resolveAgent(input.tool_input?.to, input.transcript_path);
   if (!id) return {};
   const p = agentTranscript(input.transcript_path, input.session_id, id);
   const ctx = p && lastContext(p);
-  if (!ctx || ctx < LIMIT) return {};
-  const limit = limitFor(p);
-  if (ctx < limit) return {};
-  return firstTime(`send-size\n${input.session_id}\n${id}\n${band(ctx, limit)}`, 7 * 86400e3) ? { deny: DENY(ctx, limit) } : {};
+  if (!ctx) return {};
+  const limit = ctx < LIMIT ? LIMIT : limitFor(p);
+  if (ctx >= limit) return firstTime(`send-size\n${input.session_id}\n${id}\n${band(ctx, limit)}`, 7 * 86400e3) ? { deny: DENY(ctx, limit) } : {};
+  const t = ctx >= IDLE_CTX && lastCallTime(p);
+  if (!t || now - t < IDLE_MS) return {};
+  return firstTime(`send-idle\n${input.session_id}\n${id}\n${t}`, 7 * 86400e3) ? { deny: IDLE_DENY(ctx, Math.round((now - t) / 60e3)) } : {};
 }
 
 if (process.argv[1]?.endsWith('agent-size.mjs')) {
