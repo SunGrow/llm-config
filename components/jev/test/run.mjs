@@ -350,8 +350,10 @@ group('opencode');
   const file = join(dir, 'jev.js');
   writeFileSync(file, tmpl.replace(/\{JEV_HOME\}/g, TOOL.replace(/\\/g, '/')).replace(/\{NODE\}/g, process.execPath.replace(/\\/g, '/')));
   const mod = await import(pathToFileURL(file).href + '?t=' + Date.now());
-  eq(Object.keys(mod), ['JevPlugin'], 'plugin module exports only the plugin function');
-  const hooks = await mod.JevPlugin({ directory: join(TMP, 'repo'), worktree: join(TMP, 'repo'), project: {}, client: {}, $: null });
+  eq(Object.keys(mod), ['default'], 'plugin module has only the default export');
+  eq(mod.default.id, 'jev', 'V2 reads the plugin id');
+  ok(typeof mod.default.setup === 'function' && typeof mod.default.server === 'function', 'V2 setup and V1 server both present');
+  const hooks = await mod.default.server({ directory: join(TMP, 'repo'), worktree: join(TMP, 'repo'), project: {}, client: {}, $: null });
   for (const k of ['chat.message', 'experimental.chat.system.transform', 'experimental.text.complete', 'tool.execute.before']) ok(typeof hooks[k] === 'function', 'hook ' + k);
   process.env.JEV_TEST_ANSWERS = JSON.stringify({ kind: { choice: 'review', confidence: 0.85 } });
   await hooks['experimental.text.complete']({ sessionID: 's1', messageID: 'm0', partID: 'p0' }, { text: 'Previous answer' });
@@ -379,9 +381,38 @@ group('opencode');
   ok(riskMsg && riskMsg.includes('risk severity 2.9/3'), 'Jev risk throws', String(riskMsg));
   eq(await before('bash', { command: 'git commit -m x' }), null, 'commit offline passes (fail open)');
   process.env.JEV_HOME = join(TMP, 'nowhere');
-  const empty = await mod.JevPlugin({ directory: TMP });
+  const empty = await mod.default.server({ directory: TMP });
+  const reg2 = {};
+  await mod.default.setup({ location: { directory: TMP }, session: { hook: async (n, f) => { reg2[n] = f; } }, permission: { hook: async (n, f) => { reg2[n] = f; } } });
   delete process.env.JEV_HOME;
   eq(Object.keys(empty).length, 0, 'missing tool folder: no hooks (fail open)');
+  eq(Object.keys(reg2).length, 0, 'V2: missing tool folder registers no hooks');
+
+  // V2: hooks registered on ctx domains, with mutable events.
+  const reg = {};
+  const ctx = { location: { directory: join(TMP, 'repo') }, session: { hook: async (n, f) => { reg['session.' + n] = f; return { dispose() {} }; } }, permission: { hook: async (n, f) => { reg['permission.' + n] = f; return { dispose() {} }; } } };
+  await mod.default.setup(ctx);
+  eq(Object.keys(reg).sort(), ['permission.evaluate', 'session.context', 'session.prompt'], 'V2 hooks registered');
+  await reg['session.context']({ sessionID: 'v2', messages: [{ role: 'user', content: [{ type: 'text', text: 'q' }] }, { role: 'assistant', content: [{ type: 'text', text: 'Previous answer' }] }], system: [], tools: {}, options: {} });
+  process.env.JEV_TEST_ANSWERS = JSON.stringify({ kind: { choice: 'review', confidence: 0.85 } });
+  const pe = { sessionID: 'v2', prompt: { text: 'Please review the changes in src/auth before I merge them today' }, metadata: {} };
+  await reg['session.prompt'](pe);
+  delete process.env.JEV_TEST_ANSWERS;
+  ok(pe.prompt.text.startsWith('Please review') && pe.prompt.text.includes(route.NOTE_HEADER) && pe.prompt.text.includes('review'), 'V2: note appended to the user message, not the system prompt', pe.prompt.text);
+  const again = { sessionID: 'v2', prompt: { text: pe.prompt.text } };
+  await reg['session.prompt'](again);
+  eq(again.prompt.text, pe.prompt.text, 'V2: a message that already carries a note is left alone');
+  const ev = async (action, resources, effect = 'allow') => { const e = { sessionID: 'v2', action, resources, effect, source: { type: 'tool', messageID: 'm', id: 'c' + Math.random() } }; await reg['permission.evaluate'](e); return e; };
+  const hard = await ev('shell', ['git reset --hard']);
+  ok(hard.effect === 'ask' && hard.message.includes('high-impact'), 'V2: hard command becomes a permission prompt', JSON.stringify(hard));
+  eq((await ev('shell', ['ls'])).effect, 'allow', 'V2: benign command stays allowed');
+  eq((await ev('shell', ['git reset --hard # jev-confirmed'])).effect, 'allow', 'V2: marker passes');
+  eq((await ev('read', ['x'])).effect, 'allow', 'V2: other actions ignored');
+  process.env.JEV_TEST_ANSWERS = JSON.stringify({ severity: { score: 2.9 } });
+  const risky = await ev('shell', ['git commit -m x']);
+  delete process.env.JEV_TEST_ANSWERS;
+  ok(risky.effect === 'ask' && risky.message.includes('risk severity 2.9/3'), 'V2: Jev risk becomes a permission prompt', JSON.stringify(risky));
+  eq((await ev('shell', ['git commit -m x'])).effect, 'allow', 'V2: commit offline stays allowed (fail open)');
 
   // Under Bun lib.decide() hands the call to decide-cli.mjs in Node; check the child side here.
   const cli = (input, env = {}) => {

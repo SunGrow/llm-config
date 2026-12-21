@@ -1,15 +1,22 @@
-// Jev for opencode (plugin API v1, @opencode-ai/plugin; loaded from the global plugins/ folder).
+// Jev for opencode, one file for both plugin APIs (loaded from the global plugins/ folder):
+//   V2 (opencode 2.x) reads the default export's `id` and `setup(ctx)`; V1 (opencode 1.18.29 and later) calls `server()`.
 // Installed by llm-config component "jev"; the decision logic lives in the shared tool folder (route-core.mjs,
 // gate-core.mjs), which this file imports by absolute path.
 //
-// Routing: chat.message classifies the user's text and keeps the advisory note for that session;
-//   experimental.chat.system.transform appends it to the system prompt of every model call until the next
-//   user message. experimental.text.complete remembers the last assistant text as context for the next routing.
-// Gate: tool.execute.before on "bash". opencode has no "ask" result here, and the typed permission.ask hook is
-//   not triggered by opencode's permission service (checked in v1.19.3 source), so a command that needs
-//   confirmation is blocked with an error that tells the agent to ask the user and rerun with `# jev-confirmed`.
+// V2
+//   Routing: the session "prompt" hook classifies the user's text and appends the advisory note to that message, so it
+//     stays in the stored history. A note in the system prompt would change the system prompt on every user turn and
+//     invalidate the provider's prompt cache for the whole conversation behind it.
+//     The "context" hook only records the last assistant text as context for the next routing.
+//   Gate: the permission "evaluate" hook on `shell`. A command that needs confirmation turns into a permission prompt
+//     (effect "ask") with Jev's reason; a configured deny is final and never reaches the hook.
+// V1
+//   Routing: chat.message classifies the user's text; experimental.chat.system.transform appends the note to the system
+//     prompt until the next user message; experimental.text.complete remembers the last assistant text.
+//   Gate: tool.execute.before on "bash". V1 has no "ask" result there, so a command that needs confirmation is blocked
+//     with an error that tells the agent to ask the user and rerun with `# jev-confirmed`.
 // Opt out: env JEV_HOOK=0, or a file .agents/jev-off or .claude/jev-off in the project. Every failure fails open.
-// Only plugin functions may be exported: opencode treats every export of a plugin module as a plugin.
+// Only the default export: V1 treats every export of a plugin module as a plugin, V2 reads only the default.
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -18,18 +25,67 @@ const INSTALLED_HOME = '{JEV_HOME}';
 // Jev's SDK does not work under Bun (opencode's runtime), so lib.mjs makes the call in this Node binary.
 const INSTALLED_NODE = '{NODE}';
 
-export const JevPlugin = async ({ directory }) => {
-  if (process.env.JEV_HOOK === '0') return {};
+async function load() {
+  if (process.env.JEV_HOOK === '0') return null;
   if (!process.env.JEV_NODE && !INSTALLED_NODE.startsWith('{')) process.env.JEV_NODE = INSTALLED_NODE;
   const home = process.env.JEV_HOME || (INSTALLED_HOME.startsWith('{') ? join(homedir(), '.agents', 'tools', 'jev') : INSTALLED_HOME);
   const base = pathToFileURL(home.replace(/\\/g, '/') + '/').href;
-  let route, gate;
   try {
-    route = await import(new URL('route-core.mjs', base).href);
-    gate = await import(new URL('gate-core.mjs', base).href);
+    return { route: await import(new URL('route-core.mjs', base).href), gate: await import(new URL('gate-core.mjs', base).href) };
   } catch {
-    return {}; // shared tool missing: no hooks
+    return null; // shared tool missing: no hooks
   }
+}
+
+const textOf = (content) => (typeof content === 'string' ? content
+  : Array.isArray(content) ? content.filter(p => p && p.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n') : '');
+
+async function setup(ctx) {
+  const jev = await load();
+  if (!jev) return;
+  const { route, gate } = jev;
+  const cwd = ctx?.location?.directory || process.cwd();
+  const lastReply = new Map(); // sessionID -> last assistant text
+
+  await ctx.session.hook('context', (event) => {
+    try {
+      const msgs = Array.isArray(event?.messages) ? event.messages : [];
+      for (let i = msgs.length - 1; i >= 0; i--) {
+        if (msgs[i]?.role !== 'assistant') continue;
+        const t = textOf(msgs[i].content).trim();
+        if (t) { lastReply.set(event.sessionID, t.slice(-4000)); break; }
+      }
+    } catch { /* fail open */ }
+  });
+
+  await ctx.session.hook('prompt', async (event) => {
+    try {
+      const text = String(event?.prompt?.text || '').trim();
+      if (!text || text.includes(route.NOTE_HEADER)) return;
+      const { note } = await route.routeNote({ prompt: text, previousReply: lastReply.get(event.sessionID) || '', cwd });
+      if (note) event.prompt.text = `${event.prompt.text}\n\n${note}`;
+    } catch { /* fail open */ }
+  });
+
+  await ctx.permission.hook('evaluate', async (event) => {
+    if (event?.action !== 'shell') return;
+    const command = (event.resources || []).map(String).join('\n');
+    if (!command || gate.hasConfirmMarker(command)) return;
+    let r;
+    try {
+      r = await gate.gateDecision({ command, cwd, toolUseId: event.source?.id ? 'opencode-' + (event.sessionID || '') + '-' + event.source.id : undefined, deadline: Date.now() + 10000 });
+    } catch { return; }
+    if (r?.decision === 'ask') {
+      event.effect = 'ask';
+      event.message = `${r.reason} Confirm only if you meant this.`;
+    }
+  });
+}
+
+async function server({ directory } = {}) {
+  const jev = await load();
+  if (!jev) return {};
+  const { route, gate } = jev;
   const cwd = directory || process.cwd();
   const notes = new Map();     // sessionID -> routing note for the current user turn
   const lastReply = new Map(); // sessionID -> last assistant text
@@ -72,4 +128,6 @@ export const JevPlugin = async ({ directory }) => {
       }
     },
   };
-};
+}
+
+export default { id: 'jev', setup, server };
