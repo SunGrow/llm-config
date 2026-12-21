@@ -9,10 +9,9 @@ import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { tail } from './common.mjs';
 import { firstTime } from './once.mjs';
-import { agentTranscript } from './agent-size.mjs';
+import { agentTranscript, ID } from './agent-size.mjs';
 
 export const RESERVE = 6;
-const ID = /^a[0-9a-f]{12,}$/;
 
 // maxTurns from the agent definition (project .claude/agents first, then the user's), or null.
 export function maxTurns(type, cwd, claudeHome = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')) {

@@ -16,7 +16,10 @@ import { firstTime } from './once.mjs';
 export const LIMIT = Number(process.env.CLAUDE_CHECKS_AGENT_LIMIT) || 150000;
 export const STEP = 50000;
 const STATE = process.env.CLAUDE_CHECKS_AGENT_STATE || join(homedir(), '.agents', 'cache', 'claude-checks-agent-size');
-const ID = /^a[0-9a-f]{12,}$/;
+// Agent ids: "a" + hex, or for an agent-team teammate "a" + its name + "-" + 16 hex (aq-build-7276edfc2c290b89).
+// Without the second form, 76 teammates (54 past 150k tokens) got no note at all, 12-20..12-21.
+export const ID = /^a(?:[0-9a-f]{12,}|[A-Za-z0-9._-]*-[0-9a-f]{16})$/;
+const LAUNCH_ID = /agent_?[Ii]d: (a[A-Za-z0-9._-]{12,})/; // "agentId: …" (subagent) or "agent_id: …" (teammate)
 
 // The subagent's own transcript: the hook's transcript_path itself, or <session>/subagents/agent-<id>.jsonl beside it,
 // or <session>/subagents/workflows/<run>/agent-<id>.jsonl for an agent started by a Workflow script. Without the last
@@ -91,6 +94,11 @@ export const NOTE = (ctx, limit = LIMIT) => `Context note: this subagent's conte
 // A workflow agent has no coordinator to hand off to: its return value goes to the script.
 export const WORKFLOW_NOTE = (ctx, limit = LIMIT) => `Context note: this subagent's context is ${k(ctx)} tokens, past the ${k(limit)} working limit, and each further call re-reads all of it. Finish the step you are on, then return your result in the format you were given: what is done (with evidence) and, in the same result, what is left or not checked.`;
 const inWorkflow = (p) => /[\\/]subagents[\\/]workflows[\\/]/.test(p);
+// A teammate reports to the team lead by SendMessage and gets new work by message, so it has no final report.
+export const TEAMMATE_NOTE = (ctx, limit = LIMIT) => `Context note: this teammate's context is ${k(ctx)} tokens, past the ${k(limit)} working limit, and each further call re-reads all of it. Finish the step you are on, then send the team lead a handoff with SendMessage: what is done (with evidence), what is left, the files involved and open questions. Take no new work after that; the lead starts a fresh teammate for the rest.`;
+export function isTeammate(p) {
+  try { return JSON.parse(readFileSync(p.replace(/\.jsonl$/, '.meta.json'), 'utf8')).taskKind === 'in_process_teammate'; } catch { return false; }
+}
 
 // PostToolUse inside a subagent: the note, or null.
 export function agentSizeNote(input) {
@@ -103,7 +111,7 @@ export function agentSizeNote(input) {
   const limit = ctx >= LIMIT ? limitFor(p) : LIMIT;
   const b = ctx >= limit ? band(ctx, limit) : -1;
   const old = record(id, { ctx, told: b });
-  return b >= 0 && (old.told ?? -1) < b ? (inWorkflow(p) ? WORKFLOW_NOTE : NOTE)(ctx, limit) : null;
+  return b >= 0 && (old.told ?? -1) < b ? (inWorkflow(p) ? WORKFLOW_NOTE : isTeammate(p) ? TEAMMATE_NOTE : NOTE)(ctx, limit) : null;
 }
 
 // Agent id for a SendMessage target: an agentId as given, or the id returned by the latest Agent call with that
@@ -118,7 +126,7 @@ export function resolveAgent(to, mainTranscript) {
     if (line.includes('"name":"Agent"') && line.includes(JSON.stringify(s))) {
       try { for (const c of JSON.parse(line).message?.content || []) if (c.type === 'tool_use' && c.name === 'Agent' && c.input?.name === s) useId = c.id; } catch { /* */ }
     } else if (useId && line.includes(useId)) {
-      const m = line.match(/agentId: (a[0-9a-f]{12,})/);
+      const m = line.match(LAUNCH_ID);
       if (m) { found = m[1]; useId = null; }
     }
   }

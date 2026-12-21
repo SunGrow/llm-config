@@ -214,6 +214,20 @@ const file = (name, text) => { const p = join(TMP, 'src', name); mkdirSync(dirna
     ok(ask()?.includes('265k') && ask() === null, 'agent-size: a fork is told once it added a full budget');
     ok(send().deny?.includes('260k'), 'agent-size: message to a fork past its limit is pushed back');
   }
+  {
+    const tid = 'aq-build-7276edfc2c290b89', tsub = join(TMP, 'proj', sid, 'subagents', `agent-${tid}.jsonl`);
+    writeFileSync(tsub, asst(160000) + '\n');
+    writeFileSync(tsub.replace('.jsonl', '.meta.json'), JSON.stringify({ name: 'q-build', taskKind: 'in_process_teammate' }));
+    const tn = as.agentSizeNote({ session_id: sid, transcript_path: main, agent_id: tid });
+    ok(tn?.includes("teammate's context is 160k") && tn.includes('SendMessage'), 'agent-size note: a teammate hands off to the lead', tn);
+    ok(as.ID.test('a0123456789abcdef') && as.ID.test(tid) && !as.ID.test('a../../x-0123456789abcdef') && !as.ID.test('q-build'), 'agent-size: both id forms, no paths or bare names');
+    const tmain = join(TMP, 'proj', 'team.jsonl');
+    writeFileSync(tmain, [
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 'toolu_9', name: 'Agent', input: { name: 'q-build', prompt: 'p' } }] } }),
+      JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_9', content: [{ type: 'text', text: `Spawned successfully.\nagent_id: ${tid}\nname: q-build` }] }] } }),
+    ].join('\n') + '\n');
+    eq(as.resolveAgent('q-build', tmain), tid, 'agent-size: teammate name resolves to its id');
+  }
   eq(as.lastContext(sub), 120000, 'agent-size: context of the newest call');
   const inp = { tool_name: 'Bash', session_id: sid, cwd: TMP, transcript_path: main, agent_id: id, tool_response: { stdout: 'ok' } };
   eq(hook('post-tool.mjs', inp, env).stdout, '', 'agent-size note: silent below the limit');
