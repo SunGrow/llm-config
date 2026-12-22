@@ -9,10 +9,11 @@ import { fileURLToPath } from 'node:url';
 export const HERE = dirname(fileURLToPath(import.meta.url));
 // decisions.jsonl and the gate's once-per-tool-call markers; JEV_LOG_DIR moves them (tests use a temp dir).
 export const LOG_DIR = process.env.JEV_LOG_DIR || join(HERE, 'logs');
-// 1.16 is the newest release on OpenRouter (2026-12-16, checked 2026-12-22), at half the input price of 1.14, which is the
-// fallback. Pinned rather than jev-latest because thresholds are tuned per version: evaluation in bench/jev-1.16.md.
+// Compared with 13 other decision models on our own cases on 2026-12-22 (bench/decision-models.md): none was better at the
+// jobs of the hooks. Pinned rather than jev-latest because thresholds are tuned per version. The fallback is the closest
+// one from another company, so an outage at TypeSafe does not take both; it works with the same thresholds.
 export const DEFAULT_MODEL = process.env.JEV_MODEL || 'typesafe/jev-1.16';
-const FALLBACK_MODEL = process.env.JEV_FALLBACK_MODEL || 'typesafe/jev-1.14';
+const FALLBACK_MODEL = process.env.JEV_FALLBACK_MODEL || 'perplexity/guardian-1-decider';
 const MAX_STATE_CHARS = 60000;
 const LOG_MAX_BYTES = 5 * 1024 * 1024; // decisions.jsonl rotates to decisions.1.jsonl (one generation)
 
@@ -227,7 +228,7 @@ export async function decide({ state, questions, model }, { label = 'ask', timeo
     if (left() < 500) throw new Error('no time left before the hook deadline');
     let r;
     try { r = await client(useModel); } catch (e) {
-      // A preview model can be withdrawn; retry once on the stable build unless the key or request is at fault.
+      // A preview model can be withdrawn; retry once on the fallback unless the key or request is at fault.
       // OpenRouter answers a withdrawn model with 400 "Model ... does not exist".
       const gone = e?.status === 404 || /does not exist|not found/i.test(String(e?.message));
       if (useModel === FALLBACK_MODEL || (!gone && [400, 401, 402, 403].includes(e?.status)) || Date.now() - t0 > timeout * 0.6 || left() < 1500) throw e;

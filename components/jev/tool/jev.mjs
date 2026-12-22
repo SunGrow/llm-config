@@ -37,7 +37,7 @@ if (cmd === 'ask') {
 } else if (cmd === 'models') {
   try {
     const j = await (await fetch('https://openrouter.ai/api/v1/models', { signal: AbortSignal.timeout(15000) })).json();
-    out({ ok: true, note: 'public catalog only; versioned ids such as typesafe/jev-1.14 can be callable without being listed', models: j.data.filter(m => /typesafe|jev/i.test(m.id)).map(m => m.id) });
+    out({ ok: true, note: 'public catalog only; versioned ids such as typesafe/jev-1.16 can be callable without being listed', models: j.data.filter(m => /typesafe|jev/i.test(m.id)).map(m => m.id) });
   } catch (e) { out({ ok: false, error: { message: String(e?.message || e).slice(0, 300) } }); }
 } else {
   out({ ok: false, error: { message: 'usage: jev.mjs ask|preset <name>|presets|models' } });

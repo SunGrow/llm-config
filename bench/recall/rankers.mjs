@@ -25,6 +25,15 @@ export function bm25Index(texts, k1 = 1.2, b = 0.75) {
   };
 }
 
+// Dollars left on the OpenRouter account, null when it cannot be read.
+export async function creditLeft() {
+  try {
+    const r = await fetch('https://openrouter.ai/api/v1/credits', { headers: { Authorization: 'Bearer ' + apiKey() } });
+    const { total_credits: bought, total_usage: used } = (await r.json()).data;
+    return Number.isFinite(bought - used) ? bought - used : null;
+  } catch { return null; }
+}
+
 // ---- OpenRouter rerank. docs: array of strings. Returns { order, cost, ms }.
 export async function rerank(model, query, docs, { topN = 10, maxChars = 2000 } = {}) {
   const t0 = Date.now();

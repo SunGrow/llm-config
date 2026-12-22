@@ -42,6 +42,18 @@ Rerun 2026-11-09 with the rerankers released since:
 - Neither Cohere 5 model beats `voyageai/rerank-2.5`, so it stays the default; the old id still answers.
 - Voyage models on OpenRouter share one per-minute token limit (6M tokens) across all users, and both rerank-2.5 and rerank-3 answered 429 for most of an afternoon; two real recall calls on 2026-11-08 fell back to BM25 that way. The tool now falls back to `cohere/rerank-4-pro` (next best, another provider) on 429, 5xx or a withdrawn model before BM25.
 
+Rerun 2026-12-22 (stopped early, the OpenRouter credit ran out):
+
+| Method | Questions | hit@1 | hit@5 | MRR | rerank-2.5 on the same questions | $/query |
+|---|---|---|---|---|---|---|
+| mongodb/rerank-3-lite | 19 | 18 | 18 | 0.956 | 18, 18, 0.956 | 0.004 |
+| mongodb/rerank-2.5-lite | 21 | 18 | 21 | 0.906 | 19, 20, 0.922 | 0.004 |
+| nvidia/nemotron-3.5-rerank-8b | 7 | 6 | 6 | 0.871 | 6, 6, 0.881 | 0.010 |
+| amazon/rerank-v1 | 4 | 3 | 3 | 0.765 | 3, 3, 0.792 | 0.007 |
+
+- `rerank-2.5` stays, under its current id `mongodb/rerank-2.5`; all 30 questions are done now: 0.90, 0.97, 0.93 as before.
+- `rerank-3-lite` equals it so far at 40 % of the price: finish its 11 questions before switching.
+
 ## End to end (Sonnet, `claude -p`, the same 30 questions, transcript cut before this benchmark began)
 
 | Condition | Correct (Jev judge) | Correct (hand-checked disagreements) | Mean turns | Mean $ | Median time |

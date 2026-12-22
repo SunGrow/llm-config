@@ -8,7 +8,8 @@ import { apiKey, redact, userWords } from './lib.mjs';
 export const MAX_CHARS = 2400;     // per chunk; longer turns are split into "(cont.)" parts
 export const SEND_CHARS = 2000;    // per chunk sent to the rerank model
 export const MAX_SEND = 1000;      // rerank-2.5 request limit; above it BM25 preselects (weak for Russian: bench hit@5 0.30)
-export const RECALL_MODEL = process.env.JEV_RECALL_MODEL || 'voyageai/rerank-2.5';
+// Voyage's rerank-2.5; OpenRouter lists it under mongodb/ now.
+export const RECALL_MODEL = process.env.JEV_RECALL_MODEL || 'mongodb/rerank-2.5';
 // Second-best ranker in the bench, from another provider: Voyage's per-minute token limit is shared by all OpenRouter
 // users and answers 429 when it is full. JEV_RECALL_FALLBACK_MODEL="" turns the fallback off.
 export const RECALL_FALLBACK = process.env.JEV_RECALL_FALLBACK_MODEL ?? 'cohere/rerank-4-pro';

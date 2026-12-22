@@ -69,18 +69,18 @@ node "{JEV_HOME}/recall.mjs" "<question, any language>" --file <transcript.jsonl
 
 - Output: the best-matching turns, each with its file and line range. Read the transcript around those lines before relying on a hit.
 - `--project` also searches the other sessions in the same folder.
-- Ranking: `voyageai/rerank-2.5` through OpenRouter, sent after redaction. It costs about $0.01 per question for a long session; change it with `JEV_RECALL_MODEL`. `--local`, an opted-out project, no key or a failed call all fall back to local BM25, which is weak for paraphrased or cross-language questions.
+- Ranking: `mongodb/rerank-2.5` through OpenRouter, sent after redaction. It costs about $0.01 per question for a long session; change it with `JEV_RECALL_MODEL`. `--local`, an opted-out project, no key or a failed call all fall back to local BM25, which is weak for paraphrased or cross-language questions.
 - The opt-in component `jev-recall-claude` adds a SessionStart hook. After compaction the hook gives Claude this command with the transcript path filled in.
 
 ## Opt-out, cost, privacy
 
 - Off for everything: env `JEV_HOOK=0`. Off for one project: create `.agents/jev-off` (or `.claude/jev-off`) in its root.
 - Cost: about $0.0001 per call or less; one call per routed prompt and per gated git/destructive command.
-- Privacy: the prompt, the tail of the previous assistant reply and, for the gate, the command plus `git diff`/`git log` output are sent to OpenRouter/TypeSafe after obvious secrets are redacted. The local log (`{JEV_HOME}/logs/decisions.jsonl`, rotated at 5 MB) keeps only a hash and the length of each state.
+- Privacy: the prompt, the tail of the previous assistant reply and, for the gate, the command plus `git diff`/`git log` output are sent to OpenRouter/TypeSafe (Perplexity when Jev does not answer) after obvious secrets are redacted. The local log (`{JEV_HOME}/logs/decisions.jsonl`, rotated at 5 MB) keeps only a hash and the length of each state.
 
 ## Rules
 
 - A Jev answer is a heuristic. It may select a route; it never counts as evidence.
 - Below the thresholds above, ignore the answer and use your own judgment.
 - If the user declines a command the gate asked about, do not retry it.
-- Model defaults to `typesafe/jev-1.16`, falling back to `typesafe/jev-1.14` if it fails or is withdrawn. State works best as a JSON object with descriptive field names (docs.typesafe.ai).
+- Model defaults to `typesafe/jev-1.16`, falling back to `perplexity/guardian-1-decider` if it fails or is withdrawn; the answer's `model` field says which one spoke. Another model needs its own thresholds: check it on labelled cases before setting `JEV_MODEL`. State works best as a JSON object with descriptive field names (docs.typesafe.ai).

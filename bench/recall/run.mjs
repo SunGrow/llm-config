@@ -3,7 +3,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { bm25Index, rerank, jevRank } from './rankers.mjs';
+import { bm25Index, creditLeft, rerank, jevRank } from './rankers.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DATA = join(HERE, 'data'), OUT = join(DATA, 'results');
@@ -33,6 +33,11 @@ const METHODS = {
   'cohere-5-pro': rr('cohere/rerank-5-pro'),
   'qwen3-8b': rr('qwen/qwen3-reranker-8b'),
   'nemotron-free': rr('nvidia/nemotron-3.5-rerank-8b:free'),
+  'nemotron': rr('nvidia/nemotron-3.5-rerank-8b'),
+  'mongo-3': rr('mongodb/rerank-3'),
+  'mongo-3-lite': rr('mongodb/rerank-3-lite'),
+  'mongo-2.5-lite': rr('mongodb/rerank-2.5-lite'),
+  'amazon-1': rr('amazon/rerank-v1'),
   'bm25>cohere-4-fast': rr('cohere/rerank-4-fast', POOL),
   'bm25>cohere-4-pro': rr('cohere/rerank-4-pro', POOL),
   'bm25>jev': async (q) => { const cand = bm25(q).slice(0, POOL); const r = await jevRank(q, cand.map(i => texts[i])); return { ...r, order: r.order.map(k => cand[k]) }; },
@@ -45,6 +50,22 @@ function score(order, gold) {
 }
 
 const want = process.argv.slice(2).length ? process.argv.slice(2) : Object.keys(METHODS);
+// The hooks live on the same OpenRouter credit: a paid run starts only if the account keeps KEEP dollars after it.
+const KEEP = 0.25, PER_QUESTION = 0.02;
+let open = 0;
+for (const name of want.filter(n => n !== 'bm25')) {
+  const file = join(OUT, name.replace(/[>/]/g, '_') + '.json');
+  const done = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+  open += questions.filter(q => !done[q.id]?.order).length;
+}
+if (open) {
+  const left = await creditLeft(), need = open * PER_QUESTION + KEEP;
+  if (left === null || left < need) {
+    console.error(`Stopped before any paid call: OpenRouter credit ${left === null ? 'unknown' : '$' + left.toFixed(2)}, ${open} questions need up to $${need.toFixed(2)}.`);
+    process.exitCode = 2;
+    want.length = 0; // only the summary below; process.exit() here trips a libuv assertion on Windows
+  }
+}
 for (const name of want) {
   const file = join(OUT, name.replace(/[>/]/g, '_') + '.json');
   const cached = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
