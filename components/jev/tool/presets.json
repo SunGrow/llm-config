@@ -62,8 +62,8 @@
         "criteria": {
           "recipe": "Mechanical work with a fixed checklist or per-item recipe and no need to look at images: list, collect, extract, copy or unpack items, find occurrences, run given commands and report their output.",
           "research": "Find out or measure something and report it, in text or code: web or docs research, read-only code investigation of a specific question with file:line evidence, measuring by script, bulk reading, summaries, knowledge work.",
-          "code": "Write or edit ordinary code or docs from a brief or spec section: a bounded feature, a fix whose cause is known, a build or integration step.",
-          "hard_code": "Code where the approach is the hard part: a large system from a spec, a change across many modules, a migration, or a bug whose root cause is unknown after others tried.",
+          "code": "Write or edit ordinary code or docs from a brief or spec section: a bounded feature or step, even a long one with many files or tests, a new class, widget, script or data set, a fix whose cause is known, a build or integration step.",
+          "hard_code": "Code where the brief itself leaves the approach open and hard: a large system designed from a spec, a change across many modules, a migration, or a bug whose root cause is still unknown after others tried. A bounded step from a ready brief is code, not this.",
           "build_3d": "Produce or change 3D through code and tools: Blender or CAD scripts, meshes, sculpting by script, rigs, shaders, Unreal skin, LOD or asset steps, including rendering and looking at its own result.",
           "visual": "Look at images and judge what they show: find, catalog or compare art references by what is visible, describe shape, anatomy, space or defects, a first-pass or blind visual opinion.",
           "read_image_text": "Read text or numbers out of images: labels, captions, tables, chart values, dialogs, scans.",

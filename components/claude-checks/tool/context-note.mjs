@@ -5,15 +5,18 @@ import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 
-export const IMAGE_EVERY = Number(process.env.CLAUDE_CHECKS_IMAGE_EVERY) || 3;
+export const IMAGE_EVERY = Number(process.env.CLAUDE_CHECKS_IMAGE_EVERY) || 6;
 const TOOLS = /^(mcp__.*|Bash|PowerShell|Read)$/;
 const DIR = process.env.CLAUDE_CHECKS_COUNTERS || join(homedir(), '.agents', 'cache', 'claude-checks-images');
 
 export const isImage = (tool, text) => /"type"\s*:\s*"image"/.test(text) || /screenshot|__computer$/i.test(tool);
 
+const counterFile = (sessionId) => join(DIR, sessionId.replace(/[^A-Za-z0-9-]/g, '') + '.img');
+export function imageCount(sessionId) { try { return parseInt(readFileSync(counterFile(String(sessionId)), 'utf8'), 10) || 0; } catch { return 0; } }
+
 function bumpImages(sessionId) {
   mkdirSync(DIR, { recursive: true });
-  const p = join(DIR, sessionId.replace(/[^A-Za-z0-9-]/g, '') + '.img');
+  const p = counterFile(sessionId);
   let n = 1; try { n += parseInt(readFileSync(p, 'utf8'), 10) || 0; } catch { /* first image */ }
   writeFileSync(p, String(n));
   return n;

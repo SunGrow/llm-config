@@ -14,7 +14,8 @@
 // 3. The model fits and neither the call nor the agent definition sets effort: set the route's effort on the call.
 // Fails open on any error. ROUTE_MIN 0.8: on 81 hand-labeled briefs (01.11, 73 real, 8 written for image reading,
 // hard code and 3D) the route agreed with the label on 74 overall and 48 of 54 at >= 0.8; of 40 real calls with a
-// known model it pushed back on 6, none of them labeled as fitting the model they ran on.
+// known model it pushed back on 6, none of them labeled as fitting the model they ran on. Jev 1.16 (12-22, 100 other real
+// briefs, labeled first): 95 right, and all 75 at >= 0.8; 1.14 with the earlier wording 90 and 60 of 60.
 import { readFileSync, existsSync, mkdirSync, writeFileSync, readdirSync, statSync, unlinkSync, openSync, readSync, fstatSync, closeSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -32,7 +33,7 @@ export const ROUTES = {
   research: { model: 'sonnet', effort: 'high' },
   code: { model: 'sonnet', effort: 'high' },
   hard_code: { model: 'opus', effort: 'medium' },
-  build_3d: { model: 'sonnet', effort: 'high' },
+  build_3d: { model: 'opus', effort: 'high' },
   visual: { model: 'sonnet', effort: 'high' },
   read_image_text: { model: 'opus', effort: 'low' },
   verify: { model: 'opus', effort: 'high' },

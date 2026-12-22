@@ -143,7 +143,7 @@ const file = (name, text) => { const p = join(TMP, 'src', name); mkdirSync(dirna
 {
   const sg = await imp('shell-guard.mjs');
   for (const c of ['sleep 240; cat log', 'make & sleep 90; tail out', 'until grep -q done log; do sleep 5; done', 'for i in $(seq 1 30); do [ -f x ] && break; sleep 2; done',
-    '$d=(Get-Date).AddSeconds(300); while ((Get-Date) -lt $d) { Start-Sleep 5 }', 'do { Start-Sleep -Seconds 5 } until (Test-Path x)', 'Start-Sleep -Seconds 60'])
+    '$d=(Get-Date).AddSeconds(300); while ((Get-Date) -lt $d) { Start-Sleep 5 }', 'do { Start-Sleep -Seconds 5 } until (Test-Path x)', "timeout 150 bash -c 'until [ -f x ]; do read -t 5 < <(:); done'", 'Start-Sleep -Seconds 60'])
     ok(sg.isPollWait(c), 'shell-guard: flags ' + c);
   for (const c of ['npm test', 'sleep 2; ls', 'Start-Sleep 10', 'for k in a b c; do tmux send-keys $k; sleep 1; done', "python - <<'EOF'\nwhile True:\n    time.sleep(5)\nEOF\necho ok", 'grep -n "sleep 300" notes.md'])
     ok(!sg.isPollWait(c), 'shell-guard: passes ' + c);
@@ -325,8 +325,8 @@ const file = (name, text) => { const p = join(TMP, 'src', name); mkdirSync(dirna
   const env = { CLAUDE_CHECKS_COUNTERS: join(TMP, 'img'), CLAUDE_CHECKS_STATE: join(TMP, 'once-cn') };
   const sid = 'cn' + Date.now();
   const img = { tool_name: 'mcp__Claude_Browser__computer', session_id: sid, cwd: TMP, tool_response: [{ type: 'image', source: {} }] };
-  const outs = [1, 2, 3].map(() => hook('post-tool.mjs', img, env).stdout);
-  ok(outs[0] === '' && outs[1] === '' && outs[2].includes('3 image/screenshot results'), 'context note: every third image', JSON.stringify(outs));
+  const outs = [1, 2, 3, 4, 5, 6].map(() => hook('post-tool.mjs', img, env).stdout);
+  ok(outs.slice(0, 5).every(o => o === '') && outs[5].includes('6 image/screenshot results'), 'context note: every sixth image', JSON.stringify(outs));
   eq(hook('post-tool.mjs', { tool_name: 'Bash', session_id: sid, cwd: TMP, tool_response: { stdout: 'small' } }, env).stdout, '', 'context note: small result silent');
   eq(hook('post-tool.mjs', { ...img, agent_id: 'a' }, env).stdout, '', 'context note: silent in subagents');
 }
@@ -389,6 +389,17 @@ const file = (name, text) => { const p = join(TMP, 'src', name); mkdirSync(dirna
   eq(hook('read-guard.mjs', { session_id: sid, cwd: TMP, source: 'compact' }, env, ['--reset']).status, 0, 'read-guard: reset runs');
   eq(read3(), 'allow', 'read-guard: after compaction the same read is allowed');
   eq(hook('read-guard.mjs', 'bad', env).status, 0, 'read-guard: bad stdin fails open');
+  // image stop: refused once per dozen images in the main thread, never for a subagent or a text file
+  const cd = join(TMP, 'img-counters'), ienv = { ...env, CLAUDE_CHECKS_COUNTERS: cd }; mkdirSync(cd, { recursive: true });
+  const isid = 'img' + Date.now(), count = (n) => writeFileSync(join(cd, isid + '.img'), String(n));
+  const img = (name, extra = {}) => JSON.parse(hook('read-guard.mjs', { tool_name: 'Read', session_id: isid, cwd: TMP, tool_input: { file_path: file(name, 'x') }, ...extra }, ienv).stdout || '{}').hookSpecificOutput?.permissionDecision || 'allow';
+  count(11); eq(img('i1.png'), 'allow', 'image stop: under a dozen passes');
+  count(12); eq(img('i2.png', { agent_id: 'sub1' }), 'allow', 'image stop: subagent passes');
+  eq(img('i2.txt'), 'allow', 'image stop: text file passes');
+  eq(img('i3.png'), 'deny', 'image stop: refused at a dozen');
+  eq(img('i3.png'), 'allow', 'image stop: re-issued read goes through');
+  count(20); eq(img('i4.png'), 'allow', 'image stop: quiet until the next dozen');
+  count(24); eq(img('i5.png'), 'deny', 'image stop: refused again at two dozen');
 }
 
 // ---- Grok (runs ~/.claude/settings.json hooks with its own names and shapes; payloads as Grok 1.0.70 sends them)

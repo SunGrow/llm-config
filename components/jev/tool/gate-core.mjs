@@ -11,8 +11,9 @@ import { tmpdir } from 'node:os';
 import { runPreset, redact, optedOut, LOG_DIR } from './lib.mjs';
 
 // Picked on 24 real commits (max severity 2.6, destructive 0.27, secrets 0.04)
-// vs 5 dangerous commands (severity >= 2.76, destructive >= 0.63 or secrets 0.94).
-export const ASK = { secrets_or_auth: 0.8, destructive: 0.6, severity: 2.75 };
+// vs 5 dangerous commands (severity >= 2.76, destructive >= 0.63 or secrets 0.94). Rechecked for Jev 1.16 on 30 commits
+// (max severity 2.38, destructive 0.63) and 12 dangerous commands (min 2.97 and 0.66): destructive went from 0.6 to 0.65.
+export const ASK = { secrets_or_auth: 0.8, destructive: 0.65, severity: 2.75 };
 const DIFF_CHARS = 20000;
 
 // Explicit confirmation marker for tools without a native "ask" (Codex, opencode): the agent appends it only

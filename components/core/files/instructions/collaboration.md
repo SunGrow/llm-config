@@ -19,8 +19,8 @@ Decide on delegation yourself, without waiting to be asked. Delegate when the wo
 | Fixed recipe per item with no need to look at images: list, collect, extract, run given commands | haiku, high |
 | Research, read-only investigation, measuring, bulk reading, summaries, knowledge work | sonnet, high |
 | Ordinary code or docs from a brief | sonnet, high |
-| Code where the approach is the hard part: large system from a spec, change across many modules, migration, unknown root cause | opus, medium |
-| 3D through code and tools: Blender, CAD, meshes, shaders. Have it view its own renders early | sonnet, high |
+| Code where the approach is the hard part: large system from a spec, change across many modules, migration, unknown root cause | opus, medium; high if that falls short |
+| 3D through code and tools: Blender, CAD, meshes, shaders. Have it view its own renders early | opus, high |
 | Looking at images: compare, catalog, shape, space, defects, first-pass opinion. Never haiku | sonnet, high |
 | Reading text or numbers out of images: labels, tables, charts, dialogs | opus, low |
 | Independent verification, critique, final accept or reject, design choice, leading or synthesis | opus, high |

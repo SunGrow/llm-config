@@ -7,8 +7,10 @@ import { firstTime } from './once.mjs';
 
 // Monitor runs its command in the background by design, but the hook sees it as a plain Bash call (tool_name Bash,
 // no run_in_background). The transcript's tool_use with the same id names the tool that started it. The hook can run
-// before that entry is written, so a miss is retried for up to a second; only commands about to be refused pay it.
-export function startedBy(input, tries = 10) {
+// before that entry is written: calls start while the message is still streaming, and with several calls in one message one
+// second was too short (2 Monitor waits refused, 12-22). A miss is retried for up to 6 s (the hook's timeout is 10 s); only
+// commands about to be refused pay it.
+export function startedBy(input, tries = 60) {
   if (!input?.transcript_path || !input.tool_use_id) return null;
   for (let i = 0; i < tries; i++) {
     if (i) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
@@ -25,7 +27,7 @@ export const stripHeredocs = (s) => String(s).replace(/<<-?\s*(['"]?)(\w+)\1[^\n
 // A wait loop: while/until, a counted for (seq, 1..N, C-style), or PowerShell do { } while/until, with a sleep inside.
 // A for over a fixed list (send these keys, one short pause each) is not a wait. A single sleep counts from 30 s.
 export const POLL_LOOP = new RegExp([
-  String.raw`\b(while|until)\b[\s\S]{0,600}?\b(sleep|Start-Sleep)\b`,
+  String.raw`\b(while|until)\b[\s\S]{0,600}?\b(sleep|Start-Sleep|read\s+-t)\b`, // read -t N on an empty pipe is a sleep too
   String.raw`\bfor\b[^\n]{0,120}?(\bseq\b|\.\.|\(\()[\s\S]{0,600}?\b(sleep|Start-Sleep)\b`,
   String.raw`\bdo\s*\{[\s\S]{0,600}?\bStart-Sleep\b[\s\S]{0,600}?\}\s*(while|until)\b`,
   String.raw`(^|[;&|\n]\s*)(sleep|Start-Sleep)\s+(-s(econds)?\s+)?([3-9]\d|\d{3,}|[1-9]\d*m)\b`,

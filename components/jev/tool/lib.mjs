@@ -9,10 +9,10 @@ import { fileURLToPath } from 'node:url';
 export const HERE = dirname(fileURLToPath(import.meta.url));
 // decisions.jsonl and the gate's once-per-tool-call markers; JEV_LOG_DIR moves them (tests use a temp dir).
 export const LOG_DIR = process.env.JEV_LOG_DIR || join(HERE, 'logs');
-// 1.14 is TypeSafe's newest stable release, the target of jev-latest (docs.typesafe.ai/models, checked 2026-11-09);
-// 1.13 is the older one, kept as the fallback. Pinned rather than jev-latest because thresholds were tuned on 1.14.
-export const DEFAULT_MODEL = process.env.JEV_MODEL || 'typesafe/jev-1.14';
-const FALLBACK_MODEL = process.env.JEV_FALLBACK_MODEL || 'typesafe/jev-1.13';
+// 1.16 is the newest release on OpenRouter (2026-12-16, checked 2026-12-22), at half the input price of 1.14, which is the
+// fallback. Pinned rather than jev-latest because thresholds are tuned per version: evaluation in bench/jev-1.16.md.
+export const DEFAULT_MODEL = process.env.JEV_MODEL || 'typesafe/jev-1.16';
+const FALLBACK_MODEL = process.env.JEV_FALLBACK_MODEL || 'typesafe/jev-1.14';
 const MAX_STATE_CHARS = 60000;
 const LOG_MAX_BYTES = 5 * 1024 * 1024; // decisions.jsonl rotates to decisions.1.jsonl (one generation)
 
